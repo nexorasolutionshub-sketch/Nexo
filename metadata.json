@@ -1,0 +1,6 @@
+{
+  "name": "Nexora Chat",
+  "description": "A fully functional, secure, real-time messaging mobile application styled with dynamic dark cosmos branding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
