@@ -18,12 +18,20 @@ import com.example.ui.screens.LoginScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.AuthState
 import com.example.ui.viewmodel.ChatViewModel
+import com.google.firebase.FirebaseApp
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ChatViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        try {
+            FirebaseApp.initializeApp(this)
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Firebase initialization error", e)
+        }
+        
         enableEdgeToEdge()
         
         setContent {

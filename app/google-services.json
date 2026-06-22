@@ -1,14 +1,13 @@
 {
   "project_info": {
-    "project_number": "164309479108",
-    "firebase_url": "https://studio-6820822232-6f7ea-default-rtdb.firebaseio.com",
-    "project_id": "studio-6820822232-6f7ea",
-    "storage_bucket": "studio-6820822232-6f7ea.firebasestorage.app"
+    "project_number": "1008345066819",
+    "project_id": "nexo-358ed",
+    "storage_bucket": "nexo-358ed.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:164309479108:android:ed1f5c43fbff78af00a391",
+        "mobilesdk_app_id": "1:1008345066819:android:4f3d5bb01811ea531453f6",
         "android_client_info": {
           "package_name": "com.nexora.chat"
         }
@@ -16,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyCZiPw1nKBajj4yK2mEE_JKqeuJOi1Furs"
+          "current_key": "AIzaSyAcHK0ZXaY9PzJbAtsXzcOY9BK9mIMXRBY"
         }
       ],
       "services": {

@@ -3,9 +3,13 @@ package com.example.data.remote
 import android.content.Context
 import android.util.Log
 import com.example.data.model.User
+import com.example.data.model.Message
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlin.coroutines.resume
 
 object FirebaseFirestoreService {
@@ -144,6 +148,123 @@ object FirebaseFirestoreService {
         } catch (e: Exception) {
             Log.e(TAG, "Firestore query building error", e)
             continuation.resume(null)
+        }
+    }
+
+    /**
+     * Send message payload to the live Firestore collection
+     */
+    suspend fun listAndSendMessageToFirestore(message: Message): Boolean = suspendCancellableCoroutine { continuation ->
+        try {
+            val db = FirebaseFirestore.getInstance()
+            val msgMap = hashMapOf(
+                "id" to message.id,
+                "conversationId" to message.conversationId,
+                "senderId" to message.senderId,
+                "senderName" to message.senderName,
+                "text" to message.text,
+                "timestamp" to message.timestamp,
+                "status" to message.status,
+                "isImage" to message.isImage,
+                "imageUrl" to message.imageUrl,
+                "isVoiceNote" to message.isVoiceNote,
+                "voiceDurationSec" to message.voiceDurationSec,
+                "isDeleted" to message.isDeleted,
+                "reactions" to message.reactions,
+                "replyToId" to message.replyToId,
+                "replyToText" to message.replyToText,
+                "replyToSender" to message.replyToSender,
+                "isEdited" to message.isEdited
+            )
+
+            // Storing in a clean nested structure: conversations/{conversationId}/messages/{messageId}
+            db.collection("conversations")
+                .document(message.conversationId)
+                .collection("messages")
+                .document(message.id)
+                .set(msgMap)
+                .addOnSuccessListener {
+                    Log.d(TAG, "Successfully synced message to Firestore: ${message.id}")
+                    continuation.resume(true)
+                }
+                .addOnFailureListener { e ->
+                    Log.e(TAG, "Failed to sync message to Firestore", e)
+                    continuation.resume(false)
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "Firestore message save error", e)
+            continuation.resume(false)
+        }
+    }
+
+    /**
+     * Listen in real-time to incoming messages for a conversation from Firestore
+     */
+    fun observeIncomingMessagesFromFirestore(conversationId: String): Flow<List<Message>> = callbackFlow {
+        try {
+            val db = FirebaseFirestore.getInstance()
+            val registration = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.ASCENDING)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.e(TAG, "Firestore messages listener error", error)
+                        trySend(emptyList())
+                        return@addSnapshotListener
+                    }
+
+                    if (snapshot != null) {
+                        val messagesList = mutableListOf<Message>()
+                        for (doc in snapshot.documents) {
+                            val id = doc.getString("id") ?: doc.id
+                            val text = doc.getString("text") ?: ""
+                            val conversationIdVal = doc.getString("conversationId") ?: conversationId
+                            val senderId = doc.getString("senderId") ?: ""
+                            val senderName = doc.getString("senderName") ?: ""
+                            val timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                            val status = doc.getString("status") ?: "sent"
+                            val isImage = doc.getBoolean("isImage") ?: false
+                            val imageUrl = doc.getString("imageUrl") ?: ""
+                            val isVoiceNote = doc.getBoolean("isVoiceNote") ?: false
+                            val voiceDurationSec = doc.getLong("voiceDurationSec")?.toInt() ?: 0
+                            val isDeleted = doc.getBoolean("isDeleted") ?: false
+                            val reactions = doc.getString("reactions") ?: ""
+                            val replyToId = doc.getString("replyToId")
+                            val replyToText = doc.getString("replyToText")
+                            val replyToSender = doc.getString("replyToSender")
+                            val isEdited = doc.getBoolean("isEdited") ?: false
+
+                            messagesList.add(
+                                Message(
+                                    id = id,
+                                    conversationId = conversationIdVal,
+                                    senderId = senderId,
+                                    senderName = senderName,
+                                    text = text,
+                                    timestamp = timestamp,
+                                    status = status,
+                                    isImage = isImage,
+                                    imageUrl = imageUrl,
+                                    isVoiceNote = isVoiceNote,
+                                    voiceDurationSec = voiceDurationSec,
+                                    isDeleted = isDeleted,
+                                    reactions = reactions,
+                                    replyToId = replyToId,
+                                    replyToText = replyToText,
+                                    replyToSender = replyToSender,
+                                    isEdited = isEdited
+                                )
+                            )
+                        }
+                        trySend(messagesList)
+                    }
+                }
+            awaitClose { registration.remove() }
+        } catch (e: Exception) {
+            Log.e(TAG, "observeIncomingMessagesFromFirestore error", e)
+            trySend(emptyList())
+            close()
         }
     }
 }

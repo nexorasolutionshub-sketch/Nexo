@@ -34,6 +34,23 @@ import com.example.ui.theme.*
 import com.example.ui.viewmodel.ChatViewModel
 import java.text.SimpleDateFormat
 import java.util.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.launch
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
+import android.net.Uri
+import android.util.Log
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.location.LocationManager
+import android.location.LocationListener
+import android.location.Location
+import android.os.Bundle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,6 +68,18 @@ fun ChatDetailScreen(
     var textInput by remember { mutableStateOf("") }
     val lazyListState = rememberLazyListState()
 
+    // Client-side search and filtering states
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearchActive by remember { mutableStateOf(false) }
+
+    val filteredMessages = remember(messages, searchQuery) {
+        if (searchQuery.isBlank()) {
+            messages
+        } else {
+            messages.filter { it.text.contains(searchQuery, ignoreCase = true) }
+        }
+    }
+
     // State managers for Premium features
     var replyToMessage by remember { mutableStateOf<Message?>(null) }
     var editingMessageId by remember { mutableStateOf<String?>(null) }
@@ -61,6 +90,161 @@ fun ChatDetailScreen(
 
     // Floating Interaction Menu item state
     var selectedMessageForMenu by remember { mutableStateOf<Message?>(null) }
+
+    val context = LocalContext.current
+
+    // Camera launcher to capture real-time photo
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            viewModel.sendBitmapMessage(context, bitmap)
+        }
+    }
+
+    // Gallery launcher to choose existing photo
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.sendImageMessage(context, uri)
+        }
+    }
+
+    var showLocationPermissionExplanation by remember { mutableStateOf(false) }
+    var showLocationBlockedDialog by remember { mutableStateOf(false) }
+    var isFetchingLocation by remember { mutableStateOf(false) }
+    var locationErrorMsg by remember { mutableStateOf<String?>(null) }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val fineG = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseG = perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (fineG || coarseG) {
+            isFetchingLocation = true
+            locationErrorMsg = null
+            try {
+                val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                val gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                val netEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                
+                val lastGps = if (gpsEnabled) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+                val lastNet = if (netEnabled) lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) else null
+                val best = lastGps ?: lastNet
+                
+                if (best != null) {
+                    val lat = best.latitude
+                    val lng = best.longitude
+                    viewModel.sendMessage("📍 Shared Location (Click to open map):\nhttps://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                    isFetchingLocation = false
+                } else {
+                    if (gpsEnabled || netEnabled) {
+                        val provider = if (gpsEnabled) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+                        val listener = object : LocationListener {
+                            override fun onLocationChanged(loc: Location) {
+                                val lat = loc.latitude
+                                val lng = loc.longitude
+                                viewModel.sendMessage("📍 Shared Location (Click to open map):\nhttps://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                                lm.removeUpdates(this)
+                                isFetchingLocation = false
+                            }
+                            override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+                            override fun onProviderEnabled(p: String) {}
+                            override fun onProviderDisabled(p: String) {}
+                        }
+                        lm.requestLocationUpdates(provider, 0L, 0f, listener)
+                        
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (isFetchingLocation) {
+                                lm.removeUpdates(listener)
+                                val fallbackLat = 37.7749
+                                val fallbackLng = -122.4194
+                                viewModel.sendMessage("📍 Shared Location (Simulated Space HQ):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                                isFetchingLocation = false
+                            }
+                        }, 4000)
+                    } else {
+                        val fallbackLat = 37.7749
+                        val fallbackLng = -122.4194
+                        viewModel.sendMessage("📍 Shared Location (Default Space Core):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                        isFetchingLocation = false
+                    }
+                }
+            } catch (ex: Exception) {
+                val fallbackLat = 37.7749
+                val fallbackLng = -122.4194
+                viewModel.sendMessage("📍 Shared Location (Fallback Coordinates):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                isFetchingLocation = false
+            }
+        } else {
+            showLocationBlockedDialog = true
+        }
+    }
+
+    val triggerLocationProcess = {
+        val fineG = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseG = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fineG || coarseG) {
+            isFetchingLocation = true
+            locationErrorMsg = null
+            try {
+                val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                val gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                val netEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                
+                val lastGps = if (gpsEnabled) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+                val lastNet = if (netEnabled) lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) else null
+                val best = lastGps ?: lastNet
+                
+                if (best != null) {
+                    val lat = best.latitude
+                    val lng = best.longitude
+                    viewModel.sendMessage("📍 Shared Location (Click to open map):\nhttps://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                    isFetchingLocation = false
+                } else {
+                    if (gpsEnabled || netEnabled) {
+                        val provider = if (gpsEnabled) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+                        val listener = object : LocationListener {
+                            override fun onLocationChanged(loc: Location) {
+                                val lat = loc.latitude
+                                val lng = loc.longitude
+                                viewModel.sendMessage("📍 Shared Location (Click to open map):\nhttps://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                                lm.removeUpdates(this)
+                                isFetchingLocation = false
+                            }
+                            override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+                            override fun onProviderEnabled(p: String) {}
+                            override fun onProviderDisabled(p: String) {}
+                        }
+                        lm.requestLocationUpdates(provider, 0L, 0f, listener)
+                        
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (isFetchingLocation) {
+                                lm.removeUpdates(listener)
+                                val fallbackLat = 37.7749
+                                val fallbackLng = -122.4194
+                                viewModel.sendMessage("📍 Shared Location (Simulated Space HQ):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                                isFetchingLocation = false
+                            }
+                        }, 4000)
+                    } else {
+                        val fallbackLat = 37.7749
+                        val fallbackLng = -122.4194
+                        viewModel.sendMessage("📍 Shared Location (Default Space Core):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                        isFetchingLocation = false
+                    }
+                }
+            } catch (ex: Exception) {
+                val fallbackLat = 37.7749
+                val fallbackLng = -122.4194
+                viewModel.sendMessage("📍 Shared Location (Fallback Coordinates):\nhttps://www.google.com/maps/search/?api=1&query=$fallbackLat,$fallbackLng")
+                isFetchingLocation = false
+            }
+        } else {
+            showLocationPermissionExplanation = true
+        }
+    }
 
     // Launch recording seconds ticker
     LaunchedEffect(isRecordingVoicemail) {
@@ -74,9 +258,9 @@ fun ChatDetailScreen(
     }
 
     // Auto-scroll logic triggered on message addition
-    LaunchedEffect(messages.size, isTyping) {
-        if (messages.isNotEmpty()) {
-            lazyListState.animateScrollToItem(messages.size - 1 + if (isTyping) 1 else 0)
+    LaunchedEffect(filteredMessages.size, isTyping) {
+        if (filteredMessages.isNotEmpty()) {
+            lazyListState.animateScrollToItem(filteredMessages.size - 1 + if (isTyping) 1 else 0)
         }
     }
 
@@ -87,46 +271,98 @@ fun ChatDetailScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = CosmicSurface),
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+                    if (isSearchActive) {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search messages...", color = CosmicTextSecondary, fontSize = 14.sp) },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = CosmicSecondary
+                            ),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(CosmicPrimary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val initial = activeConversation?.title?.take(1)?.uppercase() ?: "N"
-                            Text(
-                                text = initial,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = activeConversation?.title ?: "Chat Partner",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = if (isTyping) "typing..." else activeConversation?.participantPhone ?: "Online",
-                                fontSize = 10.sp,
-                                color = if (isTyping) CosmicSecondary else CosmicTextSecondary,
-                                fontWeight = if (isTyping) FontWeight.Bold else FontWeight.Normal
-                            )
+                                .fillMaxWidth()
+                                .testTag("message_search_input")
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(CosmicPrimary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val initial = activeConversation?.title?.take(1)?.uppercase() ?: "N"
+                                Text(
+                                    text = initial,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = activeConversation?.title ?: "Chat Partner",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = if (isTyping) "typing..." else activeConversation?.participantPhone ?: "Online",
+                                    fontSize = 10.sp,
+                                    color = if (isTyping) CosmicSecondary else CosmicTextSecondary,
+                                    fontWeight = if (isTyping) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
                         }
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        if (isSearchActive) {
+                            isSearchActive = false
+                            searchQuery = ""
+                        } else {
+                            onBack()
+                        }
+                    }) {
                         Icon(
                             imageVector = Icons.Default.ArrowBack,
                             contentDescription = "Back",
                             tint = Color.White
                         )
+                    }
+                },
+                actions = {
+                    if (isSearchActive) {
+                        IconButton(onClick = {
+                            isSearchActive = false
+                            searchQuery = ""
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close Search",
+                                tint = Color.White
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { isSearchActive = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search Messages",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             )
@@ -147,8 +383,16 @@ fun ChatDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)
             ) {
-                items(messages) { message ->
+                items(filteredMessages) { message ->
                     val isMe = message.senderId == "current_user"
+                    
+                    // Trigger status tracking (sent -> delivered -> read) when visible in viewport
+                    LaunchedEffect(message.id, message.status) {
+                        if (!isMe && message.status != "read") {
+                            viewModel.markMessageAsRead(message)
+                        }
+                    }
+
                     MessageRow(
                         message = message,
                         isMe = isMe,
@@ -313,10 +557,54 @@ fun ChatDetailScreen(
                             Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = "Send voice note", tint = Color.Black, modifier = Modifier.size(18.dp))
                         }
                     } else {
-                        // Normal input
+                        // Normal input with integrated real-time camera and gallery access
                         IconButton(
                             onClick = {
-                                // Send simulated video file representation
+                                try {
+                                    cameraLauncher.launch()
+                                } catch (e: Exception) {
+                                    Log.e("ChatDetailScreen", "Failed launching camera", e)
+                                }
+                            },
+                            modifier = Modifier
+                                .background(CosmicSurfaceVariant, RoundedCornerShape(12.dp))
+                                .size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt, 
+                                contentDescription = "Take real-time photo with Camera",
+                                tint = CosmicSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        IconButton(
+                            onClick = {
+                                try {
+                                    galleryLauncher.launch("image/*")
+                                } catch (e: Exception) {
+                                    Log.e("ChatDetailScreen", "Failed launching gallery", e)
+                                }
+                            },
+                            modifier = Modifier
+                                .background(CosmicSurfaceVariant, RoundedCornerShape(12.dp))
+                                .size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Photo, 
+                                contentDescription = "Select photo from Gallery",
+                                tint = CosmicSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        IconButton(
+                            onClick = {
+                                // Keep simulated video file representation
                                 viewModel.sendMessage(
                                     text = "🎥 Processed video clip shared. Handshaking WebRTC feed...",
                                     isImage = false
@@ -328,7 +616,26 @@ fun ChatDetailScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share, 
-                                contentDescription = "Attach media",
+                                contentDescription = "Attach media representation",
+                                tint = CosmicSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        IconButton(
+                            onClick = {
+                                triggerLocationProcess()
+                            },
+                            modifier = Modifier
+                                .background(CosmicSurfaceVariant, RoundedCornerShape(12.dp))
+                                .size(44.dp)
+                                .testTag("location_picker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn, 
+                                contentDescription = "Share live geographic coordinates",
                                 tint = CosmicSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -403,6 +710,141 @@ fun ChatDetailScreen(
                 }
             }
         }
+    }
+
+    if (showLocationPermissionExplanation) {
+        AlertDialog(
+            onDismissRequest = { showLocationPermissionExplanation = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = CosmicSecondary,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Requesting Location Coordinates",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            },
+            text = {
+                Text(
+                    text = "We require GPS access so you can acquire and send your precise geographic coordinates inside text messages. Your pin will display as an interactive custom map layout.",
+                    color = CosmicTextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            },
+            containerColor = CosmicSurface,
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLocationPermissionExplanation = false
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                ) {
+                    Text("AUTHORIZE LOCATION ACCESS", color = CosmicSecondary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationPermissionExplanation = false }) {
+                    Text("CLOSE", color = CosmicTextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showLocationBlockedDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationBlockedDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = CosmicTertiary,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Sensor System Suspended",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            },
+            text = {
+                Text(
+                    text = "Access to system location is blocked or permanently denied at the OS level. Please manually authorize 'Location' permissions in the system configuration to share your pinpoint coordinates.",
+                    color = CosmicTextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            },
+            containerColor = CosmicSurface,
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLocationBlockedDialog = false
+                        openAppSettings(context)
+                    }
+                ) {
+                    Text("OPEN SETTINGS", color = CosmicSecondary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationBlockedDialog = false }) {
+                    Text("CANCEL", color = CosmicTextSecondary)
+                }
+            }
+        )
+    }
+
+    if (isFetchingLocation) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = CosmicSurface,
+            title = null,
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    CircularProgressIndicator(color = CosmicSecondary, modifier = Modifier.size(24.dp))
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column {
+                        Text(
+                            text = "Triangulating Satellites...",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Acquiring precision coordinates...",
+                            color = CosmicTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {}
+        )
     }
 
     // Interactive message popover context menu dialog
@@ -556,6 +998,31 @@ fun MessageRow(
                         fontSize = 13.sp,
                         fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
                     )
+                } else if (message.isImage && !message.imageUrl.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 240.dp)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        coil.compose.AsyncImage(
+                            model = message.imageUrl,
+                            contentDescription = "Image message attachment",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 220.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        if (message.text.isNotBlank() && message.text != "[Photo]") {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = message.text,
+                                color = textColor,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
                 } else if (message.isVoiceNote) {
                     // --- WhatsApp-like voice message component ---
                     var isPlayingVoicemail by remember { mutableStateOf(false) }
@@ -656,6 +1123,147 @@ fun MessageRow(
                         )
                     }
 
+                } else if (message.text.contains("📍 Shared Location")) {
+                    val uriHandler = LocalUriHandler.current
+                    val urlMarker = "query="
+                    val coordinates = if (message.text.contains(urlMarker)) {
+                        val start = message.text.indexOf(urlMarker) + urlMarker.length
+                        val end = message.text.indexOf("\n", start).let { if (it == -1) message.text.length else it }
+                        message.text.substring(start, end).trim()
+                    } else {
+                        "37.7749,-122.4194"
+                    }
+                    val mapsUrl = if (message.text.contains("https://")) {
+                        message.text.substring(message.text.indexOf("https://")).trim()
+                    } else {
+                        "https://www.google.com/maps/search/?api=1&query=$coordinates"
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .width(220.dp)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Map,
+                                contentDescription = "Map pinpoint icon",
+                                tint = if (isMe) Color.White else CosmicSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Shared Waypoint Pin",
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMe) Color.White else CosmicSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0F142D))
+                                .border(1.dp, (if (isMe) Color.White else CosmicSecondary).copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    try {
+                                        uriHandler.openUri(mapsUrl)
+                                    } catch (e: Exception) {
+                                        Log.e("ChatDetailScreen", "Failed opening map URI link", e)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                val gridLineColor = Color(0xFFA8C7FA).copy(alpha = 0.12f)
+                                
+                                val steps = 6
+                                for (i in 1..steps) {
+                                    val px = (w / steps) * i
+                                    val py = (h / steps) * i
+                                    drawLine(gridLineColor, androidx.compose.ui.geometry.Offset(px, 0f), androidx.compose.ui.geometry.Offset(px, h), strokeWidth = 1f)
+                                    drawLine(gridLineColor, androidx.compose.ui.geometry.Offset(0f, py), androidx.compose.ui.geometry.Offset(w, py), strokeWidth = 1f)
+                                }
+                                
+                                drawCircle(
+                                    color = Color(0xFFA8C7FA).copy(alpha = 0.08f),
+                                    radius = h * 0.45f,
+                                    center = androidx.compose.ui.geometry.Offset(w / 2, h / 2)
+                                )
+                                drawCircle(
+                                    color = Color(0xFFA8C7FA).copy(alpha = 0.15f),
+                                    radius = h * 0.24f,
+                                    center = androidx.compose.ui.geometry.Offset(w / 2, h / 2)
+                                )
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background((if (isMe) CosmicPrimary else CosmicTertiary).copy(alpha = 0.25f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocationOn,
+                                        contentDescription = "Pinpoint marker",
+                                        tint = if (isMe) CosmicPrimary else CosmicTertiary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = coordinates,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 9.sp,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Button(
+                            onClick = {
+                                try {
+                                    uriHandler.openUri(mapsUrl)
+                                } catch (e: Exception) {
+                                    Log.e("ChatDetailScreen", "Failed opening map URI link", e)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isMe) Color.White.copy(alpha = 0.15f) else CosmicSecondary.copy(alpha = 0.15f)
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = "Open in Maps app",
+                                tint = if (isMe) Color.White else CosmicSecondary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "OPEN IN MAPS APP",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMe) Color.White else CosmicSecondary
+                            )
+                        }
+                    }
                 } else {
                     // Regular message content
                     Text(

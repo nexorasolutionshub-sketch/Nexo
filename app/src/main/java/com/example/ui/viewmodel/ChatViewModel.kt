@@ -285,6 +285,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+
+        // Synchronize remote Cloud Firestore messages down to local Room DB in real-time
+        viewModelScope.launch {
+            _activeConversationId.collectLatest { convId ->
+                if (convId != null) {
+                    try {
+                        com.example.data.remote.FirebaseFirestoreService.observeIncomingMessagesFromFirestore(convId).collect { remoteMsgs ->
+                            for (message in remoteMsgs) {
+                                try {
+                                    val isFromMe = message.senderId == "current_user"
+                                    if (!isFromMe && message.status == "sent") {
+                                        val deliveredMsg = message.copy(status = "delivered")
+                                        repository.insertMessageLocally(deliveredMsg)
+                                        com.example.data.remote.FirebaseFirestoreService.listAndSendMessageToFirestore(deliveredMsg)
+                                    } else {
+                                        repository.insertMessageLocally(message)
+                                    }
+                                } catch (e: Exception) {
+                                    // Ignore
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("ChatViewModel", "Firestore RTC Sync Flow error: ${e.message}")
+                    }
+                }
+            }
+        }
     }
 
     fun startLogin(phone: String) {
@@ -324,6 +352,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // Sync details to Firestore
             com.example.data.remote.FirebaseFirestoreService.saveUserProfile(getApplication(), newUser)
             _authState.value = AuthState.Authenticated(newUser)
+        }
+    }
+
+    fun sendImageMessage(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val imageUrl = FirebaseStorageService.uploadStatusMedia(context, uri, "image")
+            if (imageUrl.isNotEmpty()) {
+                sendMessage("[Photo]", isImage = true, imageUrl = imageUrl)
+            }
+        }
+    }
+
+    fun sendBitmapMessage(context: Context, bitmap: android.graphics.Bitmap) {
+        viewModelScope.launch {
+            try {
+                val cachePath = java.io.File(context.cacheDir, "camera_images")
+                cachePath.mkdirs()
+                val file = java.io.File(cachePath, "captured_${System.currentTimeMillis()}.jpg")
+                val stream = java.io.FileOutputStream(file)
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, stream)
+                stream.close()
+                val uri = Uri.fromFile(file)
+                sendImageMessage(context, uri)
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "Error saving captured bitmap", e)
+            }
         }
     }
 
@@ -484,6 +538,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             val updated = msg.copy(reactions = currentReactions.joinToString(","))
             repository.updateMessage(updated)
+        }
+    }
+
+    fun markMessageAsRead(message: Message) {
+        if (message.senderId != "current_user" && message.status != "read") {
+            viewModelScope.launch {
+                val updated = message.copy(status = "read")
+                repository.updateMessage(updated)
+            }
         }
     }
 

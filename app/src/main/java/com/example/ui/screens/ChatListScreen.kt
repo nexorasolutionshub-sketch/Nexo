@@ -763,6 +763,10 @@ fun ChatListScreen(
                             Text("Save Profile Changes", color = Color(0xFF062E6F), fontWeight = FontWeight.Bold)
                         }
 
+                        // Fully Integrated Permissions Control Dashboard
+                        Spacer(modifier = Modifier.height(20.dp))
+                        PermissionsDashboard()
+
                         // Encryption diagnostics section
                         Spacer(modifier = Modifier.height(20.dp))
                         Card(

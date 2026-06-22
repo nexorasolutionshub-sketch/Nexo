@@ -54,6 +54,13 @@ class ChatRepository(private val chatDao: ChatDao) {
         } catch (e: Exception) {
             Log.e("ChatRepository", "Firebase RTDB send skipped/failed", e)
         }
+
+        // Publish message to Cloud Firestore
+        try {
+            com.example.data.remote.FirebaseFirestoreService.listAndSendMessageToFirestore(message)
+        } catch (e: Exception) {
+            Log.e("ChatRepository", "Firebase Firestore send skipped/failed", e)
+        }
         
         // Update the last message text and timestamp on the conversation
         val conversation = chatDao.getConversationById(message.conversationId)
@@ -96,6 +103,20 @@ class ChatRepository(private val chatDao: ChatDao) {
 
     suspend fun updateMessage(message: Message) {
         chatDao.updateMessage(message)
+        
+        // Push update to live Firebase Realtime Database
+        try {
+            com.example.data.remote.FirebaseDatabaseService.listAndSendMessage(message)
+        } catch (e: Exception) {
+            Log.e("ChatRepository", "Firebase RTDB update failed", e)
+        }
+
+        // Push update to Cloud Firestore
+        try {
+            com.example.data.remote.FirebaseFirestoreService.listAndSendMessageToFirestore(message)
+        } catch (e: Exception) {
+            Log.e("ChatRepository", "Firebase Firestore update failed", e)
+        }
         
         // Ensure conversation displays edited/updated status if it's the last message
         val conversation = chatDao.getConversationById(message.conversationId)

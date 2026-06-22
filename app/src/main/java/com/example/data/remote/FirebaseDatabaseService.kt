@@ -14,7 +14,7 @@ import kotlinx.coroutines.tasks.await
 
 object FirebaseDatabaseService {
     private const val TAG = "FirebaseDatabaseService"
-    private const val DATABASE_URL = "https://studio-6820822232-6f7ea-default-rtdb.firebaseio.com/"
+    private const val DATABASE_URL = "https://nexo-358ed-default-rtdb.firebaseio.com/"
 
     // Retrieve database instance if initialized
     fun getDatabaseInstance(): FirebaseDatabase? {
@@ -104,7 +104,12 @@ object FirebaseDatabaseService {
                 "imageUrl" to message.imageUrl,
                 "isVoiceNote" to message.isVoiceNote,
                 "voiceDurationSec" to message.voiceDurationSec,
-                "isDeleted" to message.isDeleted
+                "isDeleted" to message.isDeleted,
+                "reactions" to message.reactions,
+                "replyToId" to message.replyToId,
+                "replyToText" to message.replyToText,
+                "replyToSender" to message.replyToSender,
+                "isEdited" to message.isEdited
             )
             
             // Push to conversations/{convId}/messages/{msgId}
@@ -206,6 +211,11 @@ object FirebaseDatabaseService {
                         val isVoiceNote = child.child("isVoiceNote").getValue(Boolean::class.java) ?: false
                         val voiceDurationSec = child.child("voiceDurationSec").getValue(Int::class.java) ?: 0
                         val isDeleted = child.child("isDeleted").getValue(Boolean::class.java) ?: false
+                        val reactions = child.child("reactions").getValue(String::class.java) ?: ""
+                        val replyToId = child.child("replyToId").getValue(String::class.java)
+                        val replyToText = child.child("replyToText").getValue(String::class.java)
+                        val replyToSender = child.child("replyToSender").getValue(String::class.java)
+                        val isEdited = child.child("isEdited").getValue(Boolean::class.java) ?: false
 
                         messagesList.add(
                             Message(
@@ -220,7 +230,12 @@ object FirebaseDatabaseService {
                                 imageUrl = imageUrl,
                                 isVoiceNote = isVoiceNote,
                                 voiceDurationSec = voiceDurationSec,
-                                isDeleted = isDeleted
+                                isDeleted = isDeleted,
+                                reactions = reactions,
+                                replyToId = replyToId,
+                                replyToText = replyToText,
+                                replyToSender = replyToSender,
+                                isEdited = isEdited
                             )
                         )
                     }
