@@ -227,10 +227,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // Seed database with mock characters
             repository.seedDatabaseIfEmpty()
             
-            // Check session persistence
+            // Check session persistence and verify Firebase Auth state securely
             val savedUser = repository.getUser("current_user")
             if (savedUser != null) {
-                _authState.value = AuthState.Authenticated(savedUser)
+                val context = getApplication<Application>()
+                if (com.example.data.remote.FirebaseAuthService.isFirebaseInitialized(context)) {
+                    val firebaseUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                    if (firebaseUser != null) {
+                        _authState.value = AuthState.Authenticated(savedUser)
+                    } else {
+                        repository.deleteUser("current_user")
+                        _authState.value = AuthState.Unauthenticated
+                    }
+                } else {
+                    _authState.value = AuthState.Authenticated(savedUser)
+                }
             }
         }
 
